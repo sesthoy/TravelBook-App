@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#283F59" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; font-src 'self'; style-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://es.wikipedia.org https://commons.wikimedia.org https://upload.wikimedia.org; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <title>TravelBook</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="compass-192.png" />
+    <link rel="icon" href="compass-192.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <header class="app-header"></header>
+    <main class="app-main" tabindex="-1">Abriendo la biblioteca local…</main>
+    <nav hidden class="bottom-nav" aria-label="Principal"></nav>
+    <dialog aria-labelledby="dialogTitle"></dialog>
+    <div id="status" role="status"></div>
+    <input type="file" id="receive" hidden />
+  </body>
+</html>

@@ -1,0 +1,6 @@
+{
+ "id":"./","name":"TravelBook","short_name":"TravelBook","lang":"es","start_url":"./","scope":"./","display":"standalone","theme_color":"#283F59","background_color":"#F5F3EF",
+ "icons":[{"src":"compass-192.png","sizes":"192x192","type":"image/png"},{"src":"compass-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}],
+ "file_handlers":[{"action":"./","accept":{"application/octet-stream":[".travelbook"],"application/json":[".json"]}}],
+ "share_target":{"action":"./receive","method":"POST","enctype":"multipart/form-data","params":{"files":[{"name":"update","accept":[".travelbook",".json","application/json","application/octet-stream"]}]}}
+}
