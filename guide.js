@@ -11,6 +11,7 @@ import {
   h,
   head,
   btn,
+  adminBtn,
   goBack,
   page,
   card,
@@ -35,7 +36,8 @@ import {
 import { check, safeKey, selected, dates } from "./model.js";
 import { editPage, status } from "./editor.js";
 import { image, sectionRef, attached, docs } from "./personal.js";
-import { contextMap, discover, nearby, distance } from "./wiki.js";
+import { contextMap, discover, locationOnce, distance, visual } from "./wiki.js";
+import { localMap } from "./map.js";
 const at = (id) => S.m.places.find((p) => p.id === id);
 function duration(a) {
   const parts = a.time.split(/[-–—]/).map((s) => s.trim().split(":").map(Number));
@@ -89,7 +91,7 @@ export function classify(p) {
   )
     return [7];
   if (/alojamiento|hotel|^base/.test(c) || /^hotel /.test(n)) return [];
-  const drink = /caf[eé]|bar|cerve|copas|coctel|aperitiv|chocola|gelat|helad|pub/.test(c);
+  const drink = /caf[eé]|\bbar\b|cerve|copas|coctel|aperitiv|chocola|gelat|helad|pub/.test(c);
   const eat = p.food || /gastron|restaur|comer|pizza|bocadillo|cocina|panader/.test(c);
   if (drink || eat)
     return [
@@ -108,12 +110,44 @@ const dest = (p) =>
   p.coords?.join(",") || [p.name, p.address, cityOf(p), p.country].filter(Boolean).join(", ");
 const directions = (p) =>
   mapURL(dest(p), true) + (p.place_id ? "&destination_place_id=" + encodeURIComponent(p.place_id) : "");
-const when = () => selected(S.m, S.p, S.day) || selected(S.m, S.p, dates(S.m)[0]);
-const weather = (city) =>
-  link(
-    "Previsión · " + city,
-    "https://www.google.com/search?q=" + encodeURIComponent("tiempo " + city),
-  );
+const when = () =>
+  selected(S.m, { plans: S.viewPlans || {} }, S.day) || selected(S.m, { plans: {} }, dates(S.m)[0]);
+function forecast() {
+  const names = [
+    ...new Set([
+      S.m.city,
+      ...S.m.days.map((d) => d.city),
+      ...S.m.places.map((p) => p.city).filter(Boolean),
+    ]),
+  ].filter((v, i, a) => a.findIndex((x) => cityKey(x) === cityKey(v)) === i);
+  const url = (city) => "https://www.google.com/search?q=" + encodeURIComponent("tiempo " + city);
+  const query = link("Consultar previsión", url(names[0]), "primary");
+  const picker = select("destination", names, names[0], (value) => (query.href = url(value)));
+  const result = h("div", { ariaLive: "polite" });
+  return [
+    head("El tiempo", names.length === 1 ? names[0] : "Previsión por destino"),
+    h("span", { id: "weather-network", hidden: true }),
+    names.length > 1 && h("label", "", "Destino", picker),
+    navigator.onLine
+      ? [
+          query,
+          btn("El tiempo donde estoy", async () => {
+            let pos;
+            try {
+              pos = await locationOnce();
+            } catch {
+              result.replaceChildren(muted("Ubicación no disponible. Elige un destino."));
+              return;
+            }
+            const href = url(pos.map((v) => v.toFixed(2)).join(","));
+            result.replaceChildren(link("Abrir previsión local", href));
+            window.open(href, "_blank", "noopener,noreferrer");
+          }),
+          result,
+        ]
+      : notice("Sin conexión. Consulta la previsión al recuperar la red."),
+  ];
+}
 const openSection = (k) => page(() => section(k));
 const documentButton = (id, cat = "Otros") => btn("Mis documentos", () => page(() => docs(id, cat)));
 function menu(label, ...actions) {
@@ -137,38 +171,16 @@ function planPlace(p, d = when()) {
 function reference(m, id) {
   return [...m.places, ...m.days.flatMap((x) => x.activities)].find((x) => x.id === id);
 }
-function association(owner, p) {
-  const linked = owner.recommendations?.includes(p.id);
+function placeRow(p, extra = "", linked = false) {
   return btn(
-    linked ? "Retirar recomendación" : "Añadir como recomendación",
-    async () => {
-      await edit((m) => {
-        const x = reference(m, owner.id);
-        x.recommendations = linked
-          ? x.recommendations.filter((id) => id !== p.id)
-          : [...new Set([...(x.recommendations || []), p.id])];
-      });
-      refresh();
-      tell(linked ? "Recomendación retirada" : "Recomendación guardada");
-    },
-    linked ? "danger" : "",
-  );
-}
-function placeRow(p, extra = "", owner, d) {
-  const scheduled = visitList().some(({ a }) => a.place === p.id && a.status !== "cancelled");
-  const line = btn(
     [
-      icon(categoryIcon(p)),
+      icon(classify(p).some((x) => x === 3 || x === 4) ? "food" : categoryIcon(p)),
       h(
         "div",
         "grow",
         h("b", "", p.name),
         tiny(
-          [
-            extra || p.category + " · " + cityOf(p),
-            scheduled && owner ? "En el itinerario" : "",
-            owner?.recommendations?.includes(p.id) ? "Recomendado" : "",
-          ]
+          [extra || p.category + " · " + cityOf(p), linked ? "Recomendado" : ""]
             .filter(Boolean)
             .join(" · "),
         ),
@@ -179,18 +191,34 @@ function placeRow(p, extra = "", owner, d) {
     "navrow",
     { ariaLabel: "Ver " + p.name },
   );
-  if (!owner) return line;
+}
+function accessCard(p) {
+  const x = p.access || {};
+  const line = (name, value, cls = "") =>
+    h("div", "access-data", h("span", "", name), h("span", cls, value));
   return h(
-    "div",
-    "managed",
-    line,
-    menu(
-      "Gestionar " + p.name,
-      btn("Editar lugar", () => editPage("places", p)),
-      btn("Añadir al itinerario", () => planPlace(p, d)),
-      association(owner, p),
+    "section",
+    "panel access",
+    row(icon("ticket"), h("h2", "", "Información de acceso")),
+    line(
+      "Entrada",
+      { free: "Gratis", paid: "De pago" }[x.entry] || "Por confirmar",
+      "pill " + (x.entry === "free" ? "ok" : "warn"),
     ),
-    link("Cómo llegar", directions(p), "inline"),
+    line(
+      "Reserva anticipada",
+      { required: "Obligatoria", recommended: "Recomendada", none: "No necesaria" }[x.booking] ||
+        "Por confirmar",
+    ),
+    x.price &&
+      line(
+        x.option || "Por persona",
+        x.price + " " + (x.currency || S.m.currency) + (x.option ? " / persona" : ""),
+      ),
+    !x.price && x.option && muted(x.option),
+    x.conditions && muted(x.conditions),
+    x.verified && tiny("Comprobado · " + x.verified),
+    x.url && link("Web oficial de entradas ↗", x.url),
   );
 }
 export function phase(m, date) {
@@ -201,10 +229,11 @@ export function home() {
   const m = S.m,
     now = today(),
     stage = phase(m, now),
-    d = selected(m, S.p, now);
-  const first = selected(m, S.p, m.start_date);
+    d = selected(m, { plans: {} }, now);
+  const first = selected(m, { plans: {} }, m.start_date);
   const show = () => {
     S.day = d?.date || first?.date || dates(m)[0];
+    delete S.viewPlans[S.day];
     S.nav(1);
   };
   const remain = daysBetween(now, m.start_date);
@@ -261,7 +290,9 @@ export function home() {
     h(
       "small",
       { id: "network-note" },
-      navigator.onLine ? "" : "Sin conexión · Mapas, Wikipedia y el tiempo requieren red.",
+      navigator.onLine
+        ? ""
+        : "Sin conexión · Plano local disponible. Calles, Wikipedia y el tiempo requieren red.",
     ),
   ];
 }
@@ -279,7 +310,11 @@ function activityMenu(d, a, i) {
     i > 0 && btn("Subir", move(-1)),
     i < d.activities.length - 1 && btn("Bajar", move(1)),
     btn(a.status === "cancelled" ? "Reactivar" : "Cancelar visita", async () => {
-      if (a.status !== "cancelled" && !(await ask("Cancelar actividad", a.name, "Confirmar"))) return;
+      if (
+        a.status !== "cancelled" &&
+        !(await ask("Cancelar actividad", a.name, "Confirmar", true, true))
+      )
+        return;
       await edit(
         (m) => (reference(m, a.id).status = a.status === "cancelled" ? "pending" : "cancelled"),
       );
@@ -309,16 +344,18 @@ function activityMenu(d, a, i) {
   );
 }
 function route(d) {
-  const points = d.activities
-    .filter((a) => a.status !== "cancelled" && at(a.place))
-    .map((a) => dest(at(a.place)));
-  const params = new URLSearchParams({
-    api: "1",
-    destination: points.at(-1) || d.city,
-    travelmode: "walking",
-  });
-  if (points.length > 1) params.set("waypoints", points.slice(0, -1).join("|"));
-  return link("Mapa del día", "https://www.google.com/maps/dir/?" + params);
+  const rows = d.activities
+    .filter((a) => a.status !== "cancelled")
+    .map((a) => {
+      const p = at(a.place);
+      return {
+        name: a.name,
+        coords: p?.coords,
+        query: p ? dest(p) : a.name + " " + d.city,
+        mode: a.travel_mode,
+      };
+    });
+  return rows.length > 0 && btn("Mapa del día", () => page(() => localMap(rows, d)));
 }
 export function itinerary() {
   const m = S.m,
@@ -370,37 +407,35 @@ export function itinerary() {
     ),
     variants.length > 1 && [
       h(
-        "div",
-        "tabs",
-        variants.map((v) =>
-          btn(
-            v.plan + " · " + v.title,
-            async () => {
-              if (S.admin)
-                await edit(
-                  (m) => (m.selected_plans[d.date] = v.plan),
-                  null,
-                  (p) => delete p.plans[d.date],
-                );
-              else
-                await change((t) => {
-                  if (v.plan === common) delete t.personal.plans[d.date];
-                  else t.personal.plans[d.date] = v.plan;
-                });
-              refresh();
-            },
-            v.id === d.id ? "active" : "tab",
-          ),
+        "label",
+        "",
+        "Consultar plan",
+        select(
+          "planView",
+          variants.map((v) => [v.plan, v.plan + " · " + v.title]),
+          d.plan,
+          (plan) => {
+            S.viewPlans[d.date] = plan;
+            refresh();
+          },
         ),
       ),
-      tiny(S.admin ? "Plan del grupo" : "Plan del grupo · " + common + " · Tu elección · " + d.plan),
+      tiny("Plan del grupo · " + common),
+      S.admin &&
+        d.plan !== common &&
+        adminBtn("Activar plan " + d.plan + " para el grupo", async () => {
+          await edit(
+            (m) => (m.selected_plans[d.date] = d.plan),
+            null,
+            (p) => delete p.plans[d.date],
+          );
+          delete S.viewPlans[d.date];
+          refresh();
+        }),
     ],
-    S.admin &&
-      btn(
-        [icon("plus"), "Añadir actividad"],
-        () => editPage("activities", null, "", { target: d.id }),
-        "primary",
-      ),
+    adminBtn([icon("plus"), "Añadir actividad"], () =>
+      editPage("activities", null, "", { target: d.id }),
+    ),
     !d.activities.length && muted("Sin actividades para esta jornada."),
     d.activities.map((a, i) =>
       h(
@@ -460,14 +495,18 @@ function moreInfo() {
       h("summary", "", "Información del viaje"),
       keys.map((k) => btn(k, () => openSection(k), "navrow")),
       S.admin &&
-        form(
-          [field("Nueva sección", "section", "", "text", { required: true })],
-          "Añadir sección",
-          ({ section }) => {
-            const key = section.trim();
-            check(key && safeKey(key) && !keys.includes(key), "Usa un nombre nuevo.");
-            editPage("sections", null, key);
-          },
+        h(
+          "div",
+          "admin-group",
+          form(
+            [field("Nueva sección", "section", "", "text", { required: true })],
+            "Añadir sección",
+            ({ section }) => {
+              const key = section.trim();
+              check(key && safeKey(key) && !keys.includes(key), "Usa un nombre nuevo.");
+              editPage("sections", null, key);
+            },
+          ),
         ),
     )
   );
@@ -494,7 +533,7 @@ function spots() {
         ),
       ),
     ),
-    S.admin && !fav && btn("Añadir lugar", () => editPage("places"), "primary"),
+    S.admin && !fav && adminBtn("Añadir lugar", () => editPage("places")),
     !places.length &&
       muted(
         fav ? "Pulsa el corazón de una ficha para guardarla aquí." : "No hay visitas en el catálogo.",
@@ -571,20 +610,21 @@ function detail(id, activity) {
           .map((x) => x.a.id)
       : []),
   );
+  const entries = [];
   for (const item of S.m.sections.Entradas || []) {
     if (
       (item.activity && sources.some((x) => x.id === item.activity)) ||
       (item.place && item.place === p?.id)
     ) {
-      tickets.push(
+      tickets.push(...attached(item.id));
+      entries.push(
         h(
           "div",
           "stack",
           h("b", "", item.name),
           item.status && tiny(status(item.status)),
           item.note && muted(item.note),
-          item.url && link("Web oficial", item.url),
-          attached(item.id),
+          item.url && item.url !== p?.access?.url && link("Web oficial", item.url),
         ),
       );
     }
@@ -592,42 +632,45 @@ function detail(id, activity) {
   const plan =
     d ||
     S.m.days.find(
-      (x) => x.activities.some((v) => v.place === id) && selected(S.m, S.p, x.date)?.id === x.id,
+      (x) =>
+        x.activities.some((v) => v.place === id) && selected(S.m, { plans: {} }, x.date)?.id === x.id,
     ) ||
     S.m.days.find((x) => x.activities.some((v) => v.place === id)) ||
     when();
-  const recs = (label, test, kind) => {
-    const rows = candidates
-      .filter(
-        (x) =>
-          test(classify(x)) &&
-          (p?.coords && x.coords
-            ? distance(p.coords, x.coords) <= 2000
-            : cityKey(cityOf(x)) === cityKey(city)),
-      )
-      .sort((x, y) => distance(p?.coords, x.coords) - distance(p?.coords, y.coords))
-      .slice(0, 4);
-    if (!rows.length && !kind) return null;
+  const shown = new Set();
+  const near = (group, label, kind) => {
+    const rows = S.m.places
+      .filter((x) => x.id !== p.id && classify(x).includes(group))
+      .map((x) => ({ x, meters: distance(p.coords, x.coords), linked: related.includes(x.id) }))
+      .filter((v) => v.meters <= 800)
+      .sort((a, b) => a.meters - b.meters || Number(b.linked) - Number(a.linked))
+      .slice(0, 5);
+    rows.forEach((v) => shown.add(v.x.id));
     return h(
       "section",
       "panel",
       h("h2", "", label),
-      !rows.length && muted("Sin sugerencias locales."),
-      rows.map((x) =>
-        placeRow(
-          x,
-          p?.coords && x.coords
-            ? distance(p.coords, x.coords) + " m en línea recta"
-            : cityOf(x) + " · " + x.category,
-          owner,
-          plan,
-        ),
+      rows.map(({ x, meters, linked }) =>
+        placeRow(x, (x.cuisine || x.category) + " · " + meters + " m", linked),
       ),
-      kind &&
-        navigator.onLine &&
-        link("Buscar más en Google Maps", contextMap(kind, p, destination), "inline"),
+      rows.length
+        ? tiny("En línea recta desde la visita")
+        : [
+            muted("Sin opciones cercanas verificadas."),
+            navigator.onLine &&
+              link("Buscar " + kind + " en Maps", contextMap(kind, p, destination), "inline"),
+          ],
     );
   };
+  const groupsNear = tour
+    ? [near(3, "Comer cerca", "restaurantes"), near(4, "Tomar algo", "cafeterías")]
+    : [];
+  const others = related.filter((ref) => !shown.has(ref));
+  const unlink = select(
+    "unlink",
+    related.map((ref) => [ref, at(ref).name]),
+    related[0],
+  );
   return [
     row(
       h(
@@ -650,19 +693,32 @@ function detail(id, activity) {
           { ariaLabel: fav ? "Quitar favorito" : "Guardar favorito", ariaPressed: String(fav) },
         ),
     ),
+    p?.note && h("p", "", p.note),
+    tour && accessCard(p),
+    entries.length > 0 && card(h("h2", "", "Entradas"), entries),
+    (tickets.length > 0 || tour) &&
+      card(
+        row(icon("doc"), h("h2", "", "Documentos asociados")),
+        tickets.length ? tickets : muted("Aquí aparecerán las entradas incorporadas al viaje."),
+      ),
     link("Cómo llegar", p ? directions(p) : mapURL(destination, true), "primary"),
     h(
       "div",
       tour ? "grid" : "stack",
-      link("Ver en mapa", p?.map || mapURL(destination)),
+      btn("Ver en mapa", () =>
+        page(() => [
+          ...localMap([{ name, coords: p?.coords, query: destination }]),
+          p?.map && link("Mapa externo", p.map),
+        ]),
+      ),
       tour &&
         link(
-          "Conocer el lugar",
+          "Wiki",
           "https://es.wikipedia.org/w/index.php?search=" + encodeURIComponent(p.wiki || p.name),
         ),
     ),
     !navigator.onLine && tiny("Los enlaces externos requieren conexión."),
-    tickets.length > 0 && card(title("Entradas y documentos"), tickets),
+
     a &&
       card(
         h(
@@ -693,7 +749,7 @@ function detail(id, activity) {
         ),
       ),
     p &&
-      (p.note || p.official || S.admin) &&
+      ((p.official && p.official !== p.access?.url) || S.admin) &&
       card(
         h(
           "div",
@@ -731,29 +787,34 @@ function detail(id, activity) {
             ),
           ),
         ),
-        p.note && h("p", "", p.note),
-        p.official && link("Web oficial", p.official),
+
+        p.official && p.official !== p.access?.url && link("Web oficial", p.official),
       ),
-    related.length > 0 &&
+    groupsNear,
+    others.length > 0 &&
       card(
-        title("Recomendaciones"),
-        related.map((ref) =>
-          placeRow(
-            at(ref),
-            "",
-            sources.find((x) => x.recommendations?.includes(ref)),
-            plan,
-          ),
-        ),
+        title("Recomendaciones vinculadas"),
+        others.map((ref) => {
+          const x = at(ref),
+            meters = distance(p?.coords, x.coords);
+          return placeRow(
+            x,
+            [
+              x.cuisine || x.category,
+              Number.isFinite(meters) ? meters + " m en línea recta" : "Distancia sin verificar",
+            ].join(" · "),
+            true,
+          );
+        }),
       ),
     S.admin &&
       h(
         "details",
-        "panel",
-        h("summary", "", "Vincular recomendación"),
+        "panel admin-group",
+        h("summary", "btn", icon("plus"), "Añadir recomendación"),
         candidates.length > 0 && [
           h("label", "", "Lugar del directorio", picker),
-          btn("Guardar recomendación", async () => {
+          adminBtn("Guardar recomendación", async () => {
             await edit((m) => {
               const x = reference(m, id);
               x.recommendations = [...new Set([...(x.recommendations || []), picker.value])];
@@ -761,25 +822,43 @@ function detail(id, activity) {
             refresh();
           }),
         ],
-        btn("Crear y vincular lugar", () => editPage("places", null, "", { associate: id })),
+        adminBtn("Crear y vincular lugar", () => editPage("places", null, "", { associate: id })),
+        related.length > 0 && [
+          h("label", "", "Vínculos actuales", unlink),
+          adminBtn(
+            "Retirar recomendación",
+            async () => {
+              await edit((m) => {
+                for (const source of sources) {
+                  const x = reference(m, source.id);
+                  if (x.recommendations)
+                    x.recommendations = x.recommendations.filter((ref) => ref !== unlink.value);
+                }
+              });
+              refresh();
+            },
+            "danger",
+          ),
+        ],
       ),
-    tour && [
-      recs("Comer cerca", (x) => x.includes(3), "restaurantes"),
-      recs("Tomar algo", (x) => x.includes(4), "cafeterías"),
-      recs("Otros lugares cercanos", (x) => x.some((i) => [1, 2, 5].includes(i))),
-      h(
-        "details",
-        "panel",
-        h("summary", "", "Más información en Wikipedia"),
-        nearby(p, destination, (x, extra) => placeRow(x, extra, owner, plan), owner, plan),
-      ),
-    ],
+    tour &&
+      S.admin &&
+      h("details", "panel admin-group", h("summary", "", "Imagen de portada"), visual(p)),
     documentButton(id, "Entradas"),
   ];
 }
-export function directory(map = false) {
+export function directory() {
+  let filtered = [];
+  const mapButton = btn(
+    "Ver en mapa",
+    () => {
+      const rows = filtered.map((p) => ({ name: p.name, coords: p.coords, query: dest(p) }));
+      page(() => localMap(rows));
+    },
+    "primary",
+  );
   const results = h("section", "panel"),
-    filters = (S.filters[map] ??= {}),
+    filters = (S.filters.directory ??= {}),
     search = h("input", {
       type: "search",
       ariaLabel: "Buscar un lugar",
@@ -801,13 +880,15 @@ export function directory(map = false) {
           ),
       )
       .sort(alpha);
+    filtered = rows;
+    mapButton.disabled = !rows.length;
     results.replaceChildren(
       ...(rows.length
         ? rows.map((p) => placeRow(p, (groups[classify(p)[0]] || p.category) + " · " + cityOf(p)))
         : [
             muted("Sin resultados. Prueba otro destino o categoría."),
             btn("Limpiar filtros", () => {
-              S.filters[map] = {};
+              S.filters.directory = {};
               refresh();
             }),
           ]),
@@ -816,39 +897,27 @@ export function directory(map = false) {
   city.oninput = cat.oninput = search.oninput = draw;
   draw();
   return [
-    head(
-      map ? "Mapa" : "Explorar",
-      map ? "Lugares guardados del viaje" : "Encuentra un lugar del viaje",
-    ),
+    head("Explorar", "Encuentra un lugar del viaje"),
     search,
     h("div", "filters", h("label", "", "Destino", city), h("label", "", "Categoría", cat)),
-    map && [
-      grid(link("Ver en mapa", mapURL(city.selectedIndex ? city.value : S.m.city)), route(when())),
-      !navigator.onLine && tiny("Los mapas requieren conexión."),
-    ],
-    S.admin && btn("Añadir lugar", () => editPage("places"), "primary"),
+    mapButton,
+    S.admin && adminBtn("Añadir lugar", () => editPage("places")),
     results,
-    !map && navigator.onLine && btn("Descubrir en Wikipedia", () => page(discover)),
+    navigator.onLine && btn("Descubrir en Wikipedia", () => page(discover)),
   ];
 }
 function section(k) {
+  if (k === "Tiempo") return forecast();
   const m = S.m;
   const group =
     { Vuelos: "flights", Alojamiento: "accommodation", Preparativos: "preparations" }[k] || "sections";
   const items = group === "sections" ? m.sections[k] || [] : [m[group]].flat();
   return [
     goBack(),
-    head(
-      k === "Tiempo" ? "El tiempo en " + m.city : k,
-      k === "Tiempo"
-        ? shortDate(today()) +
-            " · " +
-            (navigator.onLine ? "Consulta en línea" : "Sin red · previsión no disponible")
-        : shortDate(m.start_date) + " — " + shortDate(m.end_date),
-    ),
+    head(k, shortDate(m.start_date) + " — " + shortDate(m.end_date)),
     k === "Alojamiento" &&
       S.admin &&
-      btn("Añadir otro alojamiento", () => editPage("sections", null, "Otros alojamientos")),
+      adminBtn("Añadir otro alojamiento", () => editPage("sections", null, "Otros alojamientos")),
     k === "Alojamiento" &&
       m.sections["Otros alojamientos"] &&
       btn("Otros alojamientos", () => openSection("Otros alojamientos")),
@@ -910,11 +979,7 @@ function section(k) {
             ),
           );
     }),
-    k === "Tiempo" && h("span", { hidden: true, id: "weather-network" }),
-    k === "Tiempo" &&
-      navigator.onLine &&
-      controls([...new Set(m.days.map((d) => d.city))].map(weather)),
     k === "Información útil" && btn("Emergencias", () => openSection("Emergencias")),
-    S.admin && group !== "accommodation" && btn("Añadir", () => editPage(group, null, k)),
+    S.admin && group !== "accommodation" && adminBtn("Añadir", () => editPage(group, null, k)),
   ];
 }

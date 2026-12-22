@@ -27,7 +27,7 @@ import { validDate, selected, check, uid } from "./model.js";
 import { optimize, dataURL, fromURL } from "./files.js";
 import { image, limits } from "./personal.js";
 import { renderBook, pdf } from "./scrapbook.js";
-import { makeBook } from "./book.js";
+
 const legacyKey = (k) => /^(activity|place|note):/.test(k);
 function day(j, date) {
   let d = j.days.find((x) => x.date === date);
@@ -79,7 +79,13 @@ export async function packJournal(j) {
   };
 }
 export async function readJournal(j) {
-  check(typeof j?.seed === "string" && Array.isArray(j.days));
+  check(
+    typeof j?.seed === "string" &&
+      j.seed.length <= 160 &&
+      Array.isArray(j.days) &&
+      j.days.length <= 10000,
+  );
+  let photoCount = 0;
   const seen = new Set(),
     days = [];
   for (const x of j.days) {
@@ -89,7 +95,8 @@ export async function readJournal(j) {
         typeof x.text === "string" &&
         Array.isArray(x.sources) &&
         x.sources.every((v) => typeof v === "string") &&
-        Array.isArray(x.photos),
+        Array.isArray(x.photos) &&
+        (photoCount += x.photos.length) <= 10000,
     );
     seen.add(x.date);
     days.push({
@@ -127,7 +134,14 @@ function write(date, fn) {
     limits(t);
   });
 }
+const finalAllowed = () => today() > S.m.end_date;
+let exported;
+function requireFinal() {
+  check(finalAllowed(), "El cuaderno definitivo estará disponible al día siguiente del viaje.");
+}
 function clearScreen() {
+  requireFinal();
+  check(exported === S.t);
   const t = S.t,
     j = journal(t);
   return [
@@ -157,6 +171,8 @@ function clearScreen() {
           ))
         )
           return;
+        requireFinal();
+        check(exported === t);
         check(S.t === t, "El viaje ha cambiado. Revisa el blog.");
         await change((x) => {
           check(x.revision === t.revision);
@@ -175,6 +191,8 @@ function clearScreen() {
 async function confirmPDF() {
   await settled();
   const t = S.t;
+  requireFinal();
+  check(exported === t, "Genera y guarda el PDF del blog actual.");
   check(size(journal(t)) > 0, "Tu blog está vacío.");
   if (
     await ask(
@@ -187,7 +205,8 @@ async function confirmPDF() {
     page(clearScreen);
   }
 }
-async function preview() {
+async function preview(final = false) {
+  if (final) requireFinal();
   await settled();
   const t = S.t,
     j = journal(t);
@@ -208,15 +227,38 @@ async function preview() {
     box.replaceChildren(notice("El viaje ha cambiado. Vuelve al blog y genera el cuaderno de nuevo."));
     return;
   }
+  const proof = pages.map((p, i) => {
+    const a = image(p.blob, i ? "Página " + i : "Portada");
+    a.className = "proof";
+    return a;
+  });
+  if (!final) {
+    box.replaceChildren(muted("Vista previa temporal"), ...proof);
+    return;
+  }
+  requireFinal();
   const file = pdf(pages);
+  const saved = btn("Ya he guardado el PDF", confirmPDF, "", { hidden: true });
   const name = t.master.title.replace(/[^\p{L}\p{N} -]/gu, "_") + " · Cuaderno de viaje.pdf";
   box.replaceChildren(
-    btn("Guardar PDF", () => download(name, file, "application/pdf"), "primary"),
+    btn(
+      "Guardar PDF",
+      () => {
+        requireFinal();
+        check(S.t === t);
+        download(name, file, "application/pdf");
+        exported = t;
+        saved.hidden = false;
+      },
+      "primary",
+    ),
     h(
       "details",
       "panel",
       h("summary", "", "Otras opciones"),
       btn("Guardar cuaderno HTML", async () => {
+        requireFinal();
+        check(S.t === t);
         const images = await Promise.all(
           pages.map(async (p) => '<img alt="Página" src="' + (await dataURL(p.blob)) + '">'),
         );
@@ -228,12 +270,8 @@ async function preview() {
         );
       }),
     ),
-    btn("Ya he guardado el PDF", confirmPDF),
-    ...pages.map((p, i) => {
-      const a = image(p.blob, i ? "Página " + i : "Portada");
-      a.className = "proof";
-      return a;
-    }),
+    saved,
+    ...proof,
   );
 }
 function days(t, j) {
@@ -263,7 +301,7 @@ export function blog() {
       if (value === text.value) {
         msg.textContent = "Guardado automáticamente";
         const later = document.querySelector("#later");
-        if (later) later.hidden = !size(journal(S.t));
+        if (later) later.hidden = exported !== S.t;
       }
     } catch (e) {
       msg.textContent = "No se guardó. Copia el texto antes de salir.";
@@ -328,7 +366,7 @@ export function blog() {
         "div",
         "",
         h("h2", "", date ? dayLabel(date) : "Recuerdos sin fecha"),
-        tiny(selected(t.master, t.personal, date)?.title || ""),
+        tiny(selected(t.master, { plans: {} }, date)?.title || ""),
       ),
       h("label", "", "Mi diario", text),
       msg,
@@ -344,25 +382,10 @@ export function blog() {
       input,
       btn([icon("folder"), "Seleccionar fotos del móvil"], () => input.click(), "secondary"),
     ),
-    btn("Crear mi cuaderno de viaje", preview, "primary"),
-    h(
-      "small",
-      "",
-      btn("Ya he guardado el PDF", confirmPDF, "inline", { hidden: !size(j), id: "later" }),
-    ),
-    t.mem.length || t.personal.notes.length
-      ? h(
-          "details",
-          "panel",
-          h("summary", "", "Compatibilidad"),
-          btn("Libro anterior HTML", async () =>
-            download(
-              "Libro.html",
-              await makeBook(t, { title: t.master.title, all: true, comments: true, diary: true }),
-              "text/html",
-            ),
-          ),
-        )
-      : null,
+    btn("Previsualizar cuaderno", () => preview(), finalAllowed() ? "secondary" : "primary"),
+    finalAllowed() && btn("Crear mi cuaderno de viaje", () => preview(true), "primary"),
+    finalAllowed() &&
+      exported === t &&
+      btn("Ya he guardado el PDF", confirmPDF, "inline", { id: "later" }),
   ];
 }

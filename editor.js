@@ -4,6 +4,7 @@ import {
   h,
   head,
   btn,
+  adminBtn,
   goBack,
   page,
   back,
@@ -29,7 +30,7 @@ const labels = {
   end_date: "Fin",
   timezone: "Zona horaria IANA",
   currency: "Moneda",
-  travellers: "Viajeros",
+  travellers: "Personas",
   source: "Fuente",
   date: "Fecha",
   subtitle: "Subtítulo",
@@ -144,11 +145,14 @@ function normalize(data) {
   if (!data.place) delete data.place;
 }
 export function createTrip() {
+  check(S.admin);
   const m = template();
   return [
     goBack(),
     head("Crear viaje"),
-    card(
+    h(
+      "section",
+      "panel stack admin-group",
       form(
         fields.trip.split(" ").map((k) => input(k, m[k], "trip", m)),
         "Crear viaje",
@@ -227,7 +231,7 @@ function activityFields(m, v, draft) {
   ];
 }
 export function editor(group, item, section = "", seed = {}) {
-  check(S.admin, "Solo el organizador puede editar el viaje.");
+  check(S.admin, "Solo el ADMIN puede editar el viaje.");
   const m = S.m,
     existing = group === "trip" ? m : group === "accommodation" ? m.accommodation : item;
   const v = {
@@ -257,7 +261,9 @@ export function editor(group, item, section = "", seed = {}) {
     ),
     group !== "activities" &&
       notice("Información común. No incluyas localizadores, códigos ni datos privados."),
-    card(
+    h(
+      "section",
+      "panel stack admin-group",
       form(
         group === "activities"
           ? activityFields(m, v, S.p.drafts[key]?.values)
@@ -277,7 +283,7 @@ export function editor(group, item, section = "", seed = {}) {
             existing &&
             existing.status !== "cancelled" &&
             data.status === "cancelled" &&
-            !(await ask("Cancelar actividad", existing.name, "Confirmar"))
+            !(await ask("Cancelar actividad", existing.name, "Confirmar", true, true))
           )
             return;
           const chosenDate = data.date;
@@ -307,6 +313,7 @@ export function editor(group, item, section = "", seed = {}) {
                 next.days.push(dest);
               }
               if (!data.description) delete data.description;
+              if (existing?.travel_mode) data.travel_mode = existing.travel_mode;
               if (existing?.recommendations) data.recommendations = existing.recommendations;
               if (!data.time) {
                 check(!data.duration, "Para indicar duración elige una hora.");
@@ -372,6 +379,8 @@ export function editor(group, item, section = "", seed = {}) {
               check(!list.some((x, j) => i !== j && x.name === data.name), "Preparativo repetido.");
             else data.id = id;
             if (group === "places") {
+              if (existing?.access) data.access = existing.access;
+              if (existing?.cuisine) data.cuisine = existing.cuisine;
               if (existing?.city) data.city = existing.city;
               if (existing?.country) data.country = existing.country;
             }
@@ -403,7 +412,7 @@ export function editor(group, item, section = "", seed = {}) {
           if (group === "activities") {
             S.day = chosenDate;
             const dest = S.m.days.find((d) => d.activities.some((a) => a.id === focusId));
-            await change((t) => (t.personal.plans[chosenDate] = dest.plan));
+            S.viewPlans[chosenDate] = dest.plan;
             S.nav(1);
             document.getElementById("visit-" + focusId)?.scrollIntoView({ block: "center" });
           } else back();
@@ -417,32 +426,40 @@ export function editPage(group, item, section, seed) {
   page(() => editor(group, item, section, seed));
 }
 export function drafts() {
+  check(S.admin);
   return [
     goBack(),
     head("Borradores locales"),
     Object.entries(S.p.drafts).map(([k, d]) =>
       h(
         "details",
-        "",
+        "admin-group",
         h("summary", "", k + " · V" + d.version),
         Object.entries(d.values).map(([name, v]) => h("p", "", (labels[name] || name) + " · " + v)),
-        btn("Descartar", async () => {
-          await change((t) => delete t.personal.drafts[k]);
-          refresh();
-        }),
+        adminBtn(
+          "Descartar",
+          async () => {
+            await change((t) => delete t.personal.drafts[k]);
+            refresh();
+          },
+          "danger",
+        ),
       ),
     ),
     "Reabre la ficha correspondiente para continuar.",
   ];
 }
 export function historyView() {
+  check(S.admin);
   return [
     goBack(),
     head("Historial de versiones"),
     S.t.history.length === 0
       ? "Sin cambios todavía."
       : S.t.history.map((m, i) =>
-          card(
+          h(
+            "section",
+            "panel stack admin-group",
             h("h3", "", "V" + m.content_version + (i === 0 ? " · Original" : "")),
             h(
               "details",
@@ -454,7 +471,13 @@ export function historyView() {
               btn("Exportar", () => S.exportMaster(m)),
               btn("Recuperar", async () => {
                 if (
-                  await ask("Recuperar versión", "Se creará una versión nueva con estos datos comunes.")
+                  await ask(
+                    "Recuperar versión",
+                    "Se creará una versión nueva con estos datos comunes.",
+                    "Aceptar",
+                    true,
+                    true,
+                  )
                 ) {
                   await edit((next) => {
                     delete next.cover;

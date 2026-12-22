@@ -84,14 +84,35 @@ export function tell(text) {
   $("#status").textContent = text;
   timer = setTimeout(() => ($("#status").textContent = ""), 4700);
 }
-export function ask(label, body, ok = "Aceptar", cancel = true) {
+export function ask(label, body, ok = "Aceptar", cancel = true, admin = false) {
   const d = $("dialog");
   return new Promise((resolve) => {
-    const yes = h("button", { className: "btn primary", onclick: () => d.close("yes") }, ok);
+    const yes = h(
+      "button",
+      {
+        className:
+          "btn " +
+          (ok.startsWith("Eliminar") || ok.startsWith("Borrar")
+            ? "danger"
+            : admin
+              ? "admin-only"
+              : "primary"),
+        onclick: () => d.close("yes"),
+      },
+      ok,
+    );
     d.replaceChildren(
       h("h2", { id: "dialogTitle" }, label),
       h("div", "dialogBody", body),
-      controls(cancel && h("button", { onclick: () => d.close("no") }, "Cancelar"), yes),
+      controls(
+        cancel &&
+          h(
+            "button",
+            { onclick: () => d.close("no") },
+            typeof cancel === "string" ? cancel : "Cancelar",
+          ),
+        yes,
+      ),
     );
     d.returnValue = "";
     d.onclose = () => {
@@ -135,6 +156,20 @@ export function btn(label, fn, cls = "", attrs = {}) {
     },
     label,
   );
+}
+export function adminBtn(label, fn, cls = "", attrs = {}) {
+  if (!S.admin) return null;
+  const button = btn(
+    label,
+    async (...args) => {
+      await requireOwner();
+      return fn(...args);
+    },
+    cls,
+    attrs,
+  );
+  button.classList.add("admin-only");
+  return button;
 }
 export function link(text, url, cls = "") {
   return h(
@@ -280,7 +315,13 @@ export function form(fields, submit, fn, key) {
       if (
         key &&
         version !== S.m.content_version &&
-        !(await ask("El viaje ha cambiado", "¿Aplicar este borrador sobre la versión actual?"))
+        !(await ask(
+          "El viaje ha cambiado",
+          "¿Aplicar este borrador sobre la versión actual?",
+          "Aceptar",
+          true,
+          true,
+        ))
       )
         return;
       await fn(values(), key);
@@ -290,7 +331,7 @@ export function form(fields, submit, fn, key) {
   });
   return f;
 }
-export function download(name, data, type = "application/json", confirmSaved) {
+export function download(name, data, type = "application/json", confirmSaved, admin = false) {
   const file = new File([data], name, { type: data.type || type });
   const a = h(
     "a",
@@ -332,6 +373,7 @@ export function download(name, data, type = "application/json", confirmSaved) {
     ),
   );
   const main = $("main");
+  if (admin) panel.classList.add("admin-group");
   main.prepend(panel);
   const observer = new MutationObserver(() => {
     if (!panel.isConnected) {

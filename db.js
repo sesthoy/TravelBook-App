@@ -29,7 +29,7 @@ export async function openDB() {
   });
 }
 export async function commit(previous, next, envelope) {
-  // Para un viajero, la autorización solo vale para los bytes que confirmó.
+  // Para un VIAJERO, la autorización solo vale para los bytes que confirmó.
   const changed =
     previous &&
     next &&

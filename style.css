@@ -349,7 +349,7 @@ small,
   background: var(--card);
   border-top: 1px solid var(--line);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 8px 8px max(9px, env(safe-area-inset-bottom));
   z-index: 5;
   box-shadow: 0 -4px 20px #00000005;
@@ -957,11 +957,124 @@ input[type="file"] {
   }
 }
 .update-code {
-  display:block;
-  color:var(--accent);
-  font-size:2rem;
-  font-variant-numeric:tabular-nums;
-  letter-spacing:.16em;
-  user-select:all;
-  -webkit-user-select:all;
+  display: block;
+  color: var(--accent);
+  font-size: 2rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.16em;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+:root {
+  --amber: #94580d;
+  --warm: #fff1d6;
+}
+:root.dark {
+  --amber: #ffcf80;
+  --warm: #4d3518;
+}
+[hidden] {
+  display: none !important;
+}
+.admin-group :is(button, .btn, summary):not(.danger),
+.admin-actions button:not(.danger),
+button.admin-only:not(.danger),
+.btn.admin-only:not(.danger) {
+  background: var(--warm);
+  color: var(--amber);
+  border-radius: var(--r-sm);
+}
+.admin-group summary {
+  padding: 12px;
+  min-height: 44px;
+}
+.admin-group :is(svg, .icon, small),
+.admin-group .navrow svg,
+.admin-only svg,
+.admin-group label {
+  color: var(--amber);
+}
+.admin-group .danger svg {
+  color: inherit;
+}
+button.admin-plus,
+button.admin-plus:hover {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  align-self: start;
+  font-size: 18px;
+  padding: 0;
+  background: radial-gradient(circle, var(--warm) 14.5px, transparent 15px);
+  color: var(--amber);
+}
+.access-data {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.94rem;
+}
+.access-data span:first-child {
+  color: var(--muted);
+}
+.access-data span:last-child {
+  text-align: right;
+  font-weight: 600;
+}
+.access .pill.warn {
+  background: var(--warm);
+  color: var(--amber);
+}
+.access .pill.ok {
+  background: var(--good-bg);
+  color: var(--good);
+}
+.access .row {
+  justify-content: flex-start;
+}
+.geo {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: var(--r-sm);
+}
+.map-entry {
+  border-bottom: 1px solid var(--line);
+}
+.map-entry .navrow {
+  border: 0;
+}
+.admin-group .navrow {
+  padding-inline: 10px;
+  margin-bottom: 4px;
+}
+.admin-group .navrow .icon,
+.admin-group .navrow .icon:first-child {
+  color: inherit;
+}
+.admin-group .btn svg,
+.admin-only svg {
+  color: inherit;
+}
+.admin-group .danger {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.admin-group .btn:focus-visible,
+.admin-plus:focus-visible {
+  outline: 2px solid var(--amber);
+}
+.admin-group .btn.primary {
+  border-color: var(--warm);
+}
+.access .pill {
+  white-space: normal;
+}
+.access .row .icon {
+  flex-shrink: 0;
 }

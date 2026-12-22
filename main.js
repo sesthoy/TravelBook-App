@@ -33,8 +33,7 @@ import { prepareUpdate, receive, backup, restore, exportMaster } from "./transfe
 const tabs = [
   ["Inicio", "home", home],
   ["Días", "calendar", itinerary],
-  ["Mapa", "map", () => directory(true)],
-  ["Explorar", "compass", () => directory()],
+  ["Explorar", "compass", directory],
 ];
 const get = (k) => {
   try {
@@ -106,8 +105,10 @@ function empty() {
       "iPhone · Safari → Compartir → Añadir a inicio. Android · Chrome → Instalar aplicación.",
     ),
     S.admin &&
-      card(
-        title("Organizar viajes"),
+      h(
+        "section",
+        "panel stack admin-group",
+        title("ADMIN"),
         btn("Crear viaje", () => page(createTrip)),
         btn("Importar maestro", () => pick(false, true)),
       ),
@@ -144,12 +145,12 @@ function setup() {
       head("TravelBook", "Elige tu perfil en este dispositivo."),
     ),
     btn(
-      "Soy organizador",
+      "Soy ADMIN",
       async () => {
         if (!configured) {
           await ask(
             "Configuración pendiente",
-            "Esta copia todavía no tiene un PIN de organizador. Utiliza la compilación preparada por el propietario.",
+            "Esta copia todavía no tiene un PIN de ADMIN. Utiliza la compilación preparada por el propietario.",
             "Entendido",
             false,
           );
@@ -162,17 +163,25 @@ function setup() {
           autocomplete: "off",
           autofocus: true,
         });
-        if (!(await ask("Soy organizador", h("label", "", "PIN de cuatro cifras", pin), "Continuar")))
+        if (
+          !(await ask(
+            "Soy ADMIN",
+            h("label", "", "PIN de cuatro cifras", pin),
+            "Continuar",
+            true,
+            true,
+          ))
+        )
           return;
         const value = pin.value;
         pin.value = "";
         await chooseAdmin(value);
         await ready();
       },
-      "secondary",
+      "btn admin-only",
     ),
     btn(
-      "Soy viajero",
+      "Soy VIAJERO",
       async () => {
         chooseTraveler();
         await ready();
@@ -203,9 +212,20 @@ function manage() {
   return [
     goBack(),
     head("Mis viajes", "Copias de este dispositivo"),
-    [...S.library.values()].map((t) =>
+    h(
+      "label",
+      "",
+      "Viaje",
+      select(
+        "trip",
+        [...S.library].map(([id, t]) => [id, t.master.title]),
+        S.id,
+        activate,
+      ),
+    ),
+    [S.t].map((t) =>
       card(
-        btn(t.master.title, () => activate(t.master.id), t === S.t ? "btn secondary" : "btn plain"),
+        title(t.master.title),
         muted(t.master.start_date + " — " + t.master.end_date),
         controls(
           btn("Copia previa", () => backup(t)),
@@ -238,7 +258,7 @@ function settings() {
       ariaLabel: n,
     });
   return [
-    head("Ajustes", S.admin ? "Organizador del viaje" : S.m.title),
+    head("Ajustes", S.admin ? "ADMIN" : "VIAJERO"),
     h(
       "section",
       "panel",
@@ -265,12 +285,12 @@ function settings() {
     S.admin &&
       h(
         "section",
-        "panel",
-        h("h2", "", "Organizar viajes"),
+        "panel admin-group",
+        h("h2", "", "ADMIN"),
         line("plus", "Importar maestro", () => pick(false, true)),
         line("calendar", "Crear viaje", () => page(createTrip)),
-        line("plane", "Enviar viaje a los viajeros", () => prepareUpdate(true)),
-        line("refresh", "Enviar cambios a los viajeros", () => prepareUpdate()),
+        line("plane", "Enviar viaje", () => prepareUpdate(true)),
+        line("refresh", "Enviar cambios", () => prepareUpdate()),
         line(
           "book",
           t.pending ? "Cambios pendientes" : "Sin cambios pendientes",
@@ -285,10 +305,20 @@ function settings() {
           Object.keys(S.p.drafts).length > 0 && line("folder", "Borradores", () => page(drafts)),
           title("TravelBook Master e IA"),
           controls(
-            btn("Plantilla TBM", () => download("Plantilla.json", JSON.stringify(template()))),
-            btn("Esquema", () => download("Esquema.json", JSON.stringify(schema()))),
+            btn("Plantilla TBM", () =>
+              download("Plantilla.json", JSON.stringify(template()), "application/json", null, true),
+            ),
+            btn("Esquema", () =>
+              download("Esquema.json", JSON.stringify(schema()), "application/json", null, true),
+            ),
             btn("Instrucciones IA", () =>
-              download("TravelBook_Master_Generador_IA_V1.2.md", guidance(), "text/markdown"),
+              download(
+                "TravelBook_Master_Generador_IA_V1.3.md",
+                guidance(),
+                "text/markdown",
+                null,
+                true,
+              ),
             ),
           ),
         ),
@@ -300,12 +330,13 @@ function settings() {
         refresh();
       }),
     resetButton(),
-    row(tiny("TravelBook V1.0.4"), h("small", { id: "offline" }, connection())),
+    row(tiny("TravelBook V1.0.5 · 64d2ff259ea5"), h("small", { id: "offline" }, connection())),
   ];
 }
 function activate(id) {
   S.id = id;
   S.filters = {};
+  S.viewPlans = {};
   S.blogDay = null;
   S.favorites = false;
   set("active", id || "");
@@ -383,7 +414,7 @@ async function prepare(manual = false) {
               (S.t.journal?.days.length || 0) +
               " entradas del blog en este dispositivo.",
           ),
-        muted("Los mapas, Wikipedia y el tiempo requieren conexión."),
+        muted("Las calles, las rutas externas, Wikipedia y el tiempo requieren conexión."),
         muted(
           persistent
             ? "Persistencia concedida. Conserva una copia."
@@ -397,11 +428,48 @@ async function prepare(manual = false) {
 }
 async function update() {
   if (!registration) throw Error("No hay instalación activa. Reabre con conexión.");
-  await registration.update();
+  try {
+    await registration.update();
+  } catch {
+    tell("No se pudo consultar la actualización. Conservas la versión instalada.");
+    return;
+  }
+  if (registration.installing) {
+    const worker = registration.installing;
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        worker.removeEventListener("statechange", checkState);
+        resolve();
+      };
+      const checkState = () => {
+        if (worker.state !== "installing") done();
+      };
+      const timer = setTimeout(done, 15000);
+      worker.addEventListener("statechange", checkState);
+      checkState();
+    });
+    if (worker.state === "redundant") {
+      tell("Actualización incompleta. Conservas la versión instalada.");
+      return;
+    }
+  }
+  if (registration.waiting) {
+    if (
+      await ask(
+        "Nueva versión disponible",
+        "Para actualizar, cierra las ventanas de TravelBook y vuelve a abrir.",
+        "Actualizar",
+        "Ahora no",
+      )
+    )
+      tell("Cierra TravelBook y vuelve a abrir.");
+    return;
+  }
   tell(
     registration.installing || registration.waiting
       ? "Cierra todas las ventanas al terminar la descarga y vuelve a abrir."
-      : "Programa al día.",
+      : "Consulta finalizada. No hay una versión lista para instalar.",
   );
 }
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -426,7 +494,10 @@ async function start() {
     navigator.serviceWorker.controller?.postMessage("receive");
   }
   try {
-    registration = await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
+    registration = await navigator.serviceWorker.getRegistration("./");
+    if (registration?.scope !== new URL("./", location.href).href) registration = null;
+    if (!registration || !navigator.serviceWorker.controller)
+      registration = await navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
     await prepare();
   } catch {
     tell("No se pudo verificar el programa sin conexión.");

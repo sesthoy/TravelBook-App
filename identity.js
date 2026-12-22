@@ -13,8 +13,8 @@ export const verify = async (pub, signature, message) =>
   crypto.subtle.verify(algorithm, await publicKey(pub), decode(signature), bytes(message));
 
 // El verificador se inserta en la copia de distribución antes de publicarla.
-// Una compilación sin preparar queda cerrada a altas de organizador.
-const verifier = {"salt":"8b4cecd6-d037-4c4a-b2b2-67fc6a13843d","digest":"tNL5xc6t5WH7ANVPPvF2tSuIo+4POAGcj/CLDSEkeZA="};
+// Una compilación sin preparar queda cerrada a altas de ADMIN.
+const verifier = {"salt":"4b9f1085-b139-4e1e-9542-99eac0463cc7","digest":"IPJu9snaxRXZ7nVXeeQAt4tZQ4brB3zoDtWptv3EbmY="};
 export const configured = !!verifier;
 const profileKey = "tb-profile";
 const attemptsKey = "tb-attempts";
@@ -24,7 +24,7 @@ export function profile() {
 }
 export const authorized = () => profile() === "admin";
 export async function requireOwner() {
-  check(authorized(), "Solo el organizador puede modificar o distribuir este viaje.");
+  check(authorized(), "Solo el ADMIN puede modificar o distribuir este viaje.");
 }
 export async function createOwned(m) {
   await requireOwner();
@@ -75,4 +75,9 @@ export async function chooseAdmin(pin) {
   } finally {
     checking = false;
   }
+}
+
+// Evitar que una coincidencia aleatoria divulgue el PIN de ADMIN.
+export async function reservedCode(code) {
+  return configured && (await pinHash(code, verifier.salt)) === verifier.digest;
 }

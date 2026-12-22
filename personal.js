@@ -4,6 +4,7 @@ import {
   h,
   head,
   btn,
+  adminBtn,
   goBack,
   page,
   back,
@@ -36,12 +37,15 @@ export function image(blob, alt) {
 }
 export function limits(t) {
   check(
-    t.docs.length <= 200 && t.mem.length <= 500,
-    "Máximo 200 documentos y 500 recuerdos por viaje.",
+    t.docs.length <= 200 &&
+      t.mem.length <= 500 &&
+      (t.journal?.days.reduce((n, d) => n + d.photos.length, 0) || 0) <= 10000,
+    "Máximo 200 documentos y 500 recuerdos anteriores y 10 000 fotos por viaje.",
   );
   const size = [
     ...t.docs.map((x) => x.blob),
-    ...(t.journal ? t.journal.days.flatMap((d) => d.photos) : t.mem.map((x) => x.photo)),
+    ...t.mem.map((x) => x.photo),
+    ...(t.journal?.days.flatMap((d) => d.photos) || []),
   ].reduce((n, b) => n + (b?.size || 0), 0);
   check(size <= 90 * MB, "Los adjuntos superan 90 MiB. Conserva una copia externa.");
 }
@@ -157,6 +161,8 @@ export function docs(ref = "", category = "Todos") {
             h("label", "", "Archivo", upload),
           ],
           "Incluir para todos",
+          true,
+          true,
         ))
       )
         return;
@@ -197,6 +203,7 @@ export function docs(ref = "", category = "Todos") {
       () => {
         panel.hidden = !panel.hidden;
         b.textContent = panel.hidden ? "+" : "−";
+        b.ariaExpanded = String(!panel.hidden);
       },
       "admin-plus icon-btn",
       { ariaLabel: "Gestionar " + doc.name },
@@ -306,7 +313,7 @@ export function docs(ref = "", category = "Todos") {
     h(
       "details",
       { open: !!ref },
-      h("summary", "btn primary", "+ Añadir documento"),
+      h("summary", "btn primary", "Añadir documento personal"),
       muted("PDF, JPEG, PNG o WebP hasta 12 MiB. Abre solo archivos de confianza."),
       h("label", "", "Categoría", filter),
       h("label", "", "Asociar nuevo documento a (opcional)", assoc),
@@ -320,7 +327,7 @@ export function docs(ref = "", category = "Todos") {
         (m.common_docs || []).map((doc) =>
           h("div", "managed", sharedLink(doc), S.admin && docMenu(doc)),
         ),
-        S.admin && btn("Añadir documento común", shared()),
+        S.admin && adminBtn("Añadir documento común", shared()),
       ),
     notice("Conserva los originales. Esta carpeta existe solo en el navegador."),
   ];
