@@ -289,7 +289,8 @@ export function form(fields, submit, fn, key) {
   const draft = key && S.p?.drafts[key];
   if (draft) {
     for (const el of f.elements)
-      if (el.name && Object.hasOwn(draft.values, el.name)) el.value = draft.values[el.name];
+      if (el.name && Object.prototype.hasOwnProperty.call(draft.values, el.name))
+        el.value = draft.values[el.name];
     f.prepend(
       notice("Borrador recuperado. Revisa los campos antes de guardar."),
       btn("Descartar borrador", async () => {
@@ -331,6 +332,13 @@ export function form(fields, submit, fn, key) {
   });
   return f;
 }
+export function canShareFile(file) {
+  try {
+    return typeof navigator.share === "function" && !!navigator.canShare?.({ files: [file] });
+  } catch {
+    return false;
+  }
+}
 export function download(name, data, type = "application/json", confirmSaved, admin = false) {
   const file = new File([data], name, { type: data.type || type });
   const a = h(
@@ -360,7 +368,7 @@ export function download(name, data, type = "application/json", confirmSaved, ad
           }
         }),
 
-      navigator.canShare?.({ files: [file] }) &&
+      canShareFile(file) &&
         btn("Compartir archivo", async () => {
           try {
             await navigator.share({ files: [file] });

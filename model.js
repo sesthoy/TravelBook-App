@@ -7,7 +7,7 @@ export function safeKey(key) {
   return (
     typeof key === "string" &&
     key !== "prototype" &&
-    !Object.hasOwn(Object.prototype, key) &&
+    !Object.prototype.hasOwnProperty.call(Object.prototype, key) &&
     !/[\x00-\x1f]/.test(key)
   );
 }
@@ -121,7 +121,7 @@ function project(v, type, path) {
   for (const spec of types[type].split(" ")) {
     const [field, inner] = spec.split(":"),
       k = field.replace("?", "");
-    if (field.endsWith("?") && !Object.hasOwn(v, k)) continue;
+    if (field.endsWith("?") && !Object.prototype.hasOwnProperty.call(v, k)) continue;
     out[k] = project(v[k], inner, path + "." + k);
   }
   check(
@@ -407,7 +407,7 @@ export function guidance() {
 }
 const instructions = `# TravelBook Master · Generador de viajes con IA
 
-**Documento 1.3 · TravelBook V1.0.5 · Contrato TBM 1.0**
+**Documento 1.3 · TravelBook V1.0.5.1 · Contrato TBM 1.0**
 
 ## Cómo utilizarlo
 
@@ -428,7 +428,7 @@ Genera ambos archivos al pedírtelo. Si ya tienes el encargo de generarlo, hazlo
 Entrega exactamente dos archivos descargables con igual nombre base y versión de contenido. Genera ambos a partir del mismo conjunto de datos. No exijas un tercer archivo. Si tu entorno no permite adjuntar alguno de ellos, dilo con claridad y ofrece su contenido sin afirmar que el fichero se creó.
 
 1. **Guía PDF de preparación**. Incluye resumen, fechas y planes, itinerario diario con horarios locales y desplazamientos, mapas con paradas numeradas, visitas, imágenes pertinentes con fuente y licencia de uso, restaurantes y enlaces oficiales pulsables. Si no puedes producir cartografía fiable, indica el límite e incluye enlaces de mapas. Cierra con un anexo en tabla para preparar reservas. Dedica una fila a cada visita con día, lugar, modalidad, precio por persona, estimación total para el grupo, necesidad de reserva, enlace oficial, horario y restricciones, prioridad y casilla vacía para marcar la reserva. Separa planes alternativos del total. Si hay tarifas distintas, detalla cantidades y cálculo. Si falta precio o composición del grupo, deja «Por confirmar». Identifica pendientes, incertidumbres y fuentes en el PDF. Esta guía la genera la IA externa. El cuaderno de recuerdos se crea después del viaje en la aplicación.
-2. **JSON TravelBook**. Un objeto completo UTF-8, sin envoltorio, comentarios, claves repetidas, Markdown, comas finales, NaN, valores nulos ni campos extra. Para compartir cambios, ADMIN crea después el archivo .travelbook en la aplicación.
+2. **JSON TravelBook**. Un objeto completo UTF-8, sin envoltorio, comentarios, claves repetidas, Markdown, comas finales, NaN, valores nulos ni campos extra. Para compartir cambios, ADMIN crea después el archivo de distribución TravelBook (.json) en la aplicación.
 
 Antes de entregar, contrasta horarios, última admisión, cierres semanales y festivos en las fechas concretas. Comprueba reservas y precios por modalidad y fecha. Calcula tiempos realistas entre paradas, incluidos transbordos. Contrasta los datos del PDF y el JSON, incluidas las alternativas y las tarifas. No confundas exigencia de reserva con compra realizada. Valida la sucursal y las coordenadas antes de recomendar proximidad. Para comer o tomar algo busca preferentemente en un radio de 800 m desde la visita, hasta cinco por grupo, con distancia en línea recta. No atribuyas proximidad sin coordenadas fiables.
 

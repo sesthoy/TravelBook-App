@@ -91,7 +91,7 @@ export const states = {
   confirmed: "Confirmada",
   estimated: "Estimación",
 };
-export const status = (x) => (Object.hasOwn(states, x) ? states[x] : x);
+export const status = (x) => (Object.prototype.hasOwnProperty.call(states, x) ? states[x] : x);
 function input(k, v, group, m) {
   let type = "text";
   if (["date", "start_date", "end_date"].includes(k)) type = "date";

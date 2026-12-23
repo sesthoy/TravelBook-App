@@ -23,6 +23,7 @@ import {
   save,
   change,
   download,
+  canShareFile,
   notice,
   settled,
   card,
@@ -32,6 +33,7 @@ import {
   muted,
 } from "./ui.js";
 import { bytes, base64, decode, zip, unzip, dataURL, fromURL } from "./files.js";
+import { problem, readBackup, readTrip, validateTrip } from "./incoming.js";
 import { limits } from "./personal.js";
 const format = "travelbook-update";
 // Firma los bytes UTF-8 de una tupla fija, incluido el JSON exacto como cadena.
@@ -94,19 +96,32 @@ export function confirmedUpdate(token, previous, next) {
   return approval?.previous === previous && approval.payload === JSON.stringify(next.master);
 }
 export async function unpack(w) {
-  if (w?.format !== format) return { m: master(w), pub: "" };
-  check(
-    typeof w.payload === "string" && [1, 2, 3].includes(w.version),
-    "Formato de actualización incorrecto.",
-  );
-  if (w.version >= 2 || w.sha256 != null)
-    check(w.sha256 === (await hash(w.payload)), "Integridad incorrecta.");
-  const m = master(parse(w.payload));
+  if (w?.format !== format) return { m: validateTrip(w), pub: "" };
+  if (![1, 2, 3].includes(w.version)) problem("version");
+  if (typeof w.payload !== "string") problem("format");
+  if (w.version >= 2 || w.sha256 != null) {
+    if (!globalThis.crypto?.subtle?.digest) problem("crypto");
+    let actual;
+    try {
+      actual = await hash(w.payload);
+    } catch {
+      problem("crypto");
+    }
+    if (w.sha256 !== actual) problem("integrity");
+  }
+  let payload;
+  try {
+    payload = parse(w.payload);
+  } catch {
+    problem("json");
+  }
+  const m = validateTrip(payload);
+
   if (w.version === 3) {
-    check(w.id === m.id && w.content_version === m.content_version);
+    if (w.id !== m.id || w.content_version !== m.content_version) problem("integrity");
     const update = w.kind === "update";
-    check(update || w.kind === "trip");
-    check(Object.keys(w).length === (update ? 9 : 7));
+    if (!update && w.kind !== "trip") problem("format");
+    if (Object.keys(w).length !== (update ? 9 : 7)) problem("format");
     if (update)
       check(
         typeof w.nonce === "string" &&
@@ -200,16 +215,16 @@ function travelerChanges(before, after) {
 export async function receive(file, own = false) {
   if (!file) return;
   check(profile(), "Elige primero tu perfil.");
-  check(file.size <= 4 * MB, "Archivo demasiado grande.");
-  let raw, m, pub, update;
+  const raw = await readTrip(file);
+  let m, pub, update;
   try {
-    raw = parse(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
     ({ m, pub, update } = await unpack(raw));
-  } catch {
-    throw Error(
-      "Archivo incorrecto, incompatible o alterado. Solicita otra copia. Tus datos no han cambiado.",
-    );
+  } catch (e) {
+    if (e instanceof Error && /\(TB-[A-Z]+\)$/.test(e.message)) throw e;
+    problem(raw?.version === 2 ? "integrity" : "format");
   }
+  if (!globalThis.crypto?.randomUUID || (update && typeof structuredClone !== "function"))
+    problem("browser");
   if (own) {
     await requireOwner();
     check(!raw.format, "Selecciona el documento maestro JSON.");
@@ -313,14 +328,14 @@ export async function exportMaster(m) {
     );
   }
 }
-export function whatsapp(m, code = "", summary = "") {
+export function whatsapp(m, code = "", summary = "", filename = "TravelBook") {
   const clean = (s) => s.replace(/[\r\n*]+/g, " ").trim();
   const title = "🧭 *" + clean(m.title) + "*";
   if (code)
     return [
       title + " · Actualización",
       clean(summary).slice(0, 220),
-      "Guarda el archivo adjunto en Archivos o Descargas.",
+      "Guarda el adjunto " + filename + " en Archivos o Descargas sin abrirlo.",
       "En TravelBook, entra en Ajustes → *Recibir viaje o cambios* y selecciona el archivo.",
       "PIN para este archivo: *" + code + "*",
       "Se conservan tus datos personales.",
@@ -333,7 +348,10 @@ export function whatsapp(m, code = "", summary = "") {
     "https://sesthoy.github.io/TravelBook-App/",
     "iPhone · Abre el enlace en Safari → Compartir → Añadir a pantalla de inicio.",
     "Android · Abre el enlace en Chrome → Menú → Instalar o Añadir a pantalla de inicio.",
-    "Guarda el archivo adjunto en Archivos o Descargas. Abre la app instalada, elige *Soy VIAJERO*, pulsa *Recibir mi viaje* y selecciona el archivo.",
+    "Descarga el adjunto " +
+      filename +
+      " sin abrirlo. En iPhone, Compartir → Guardar en Archivos. En Android, busca en Descargas o Documentos. Abre la app instalada, elige *Soy VIAJERO*, pulsa *Recibir mi viaje* y selecciona el archivo.",
+    "Si tu teléfono ofrece Compartir → TravelBook, también puedes usarlo.",
     "No necesitas PIN inicial ni cuenta de GitHub. El archivo incluye solo el viaje y los documentos comunes.",
   ].join("\n");
 }
@@ -363,15 +381,20 @@ export async function prepareUpdate(initial = false) {
       .slice(0, 65) || "VIAJE";
   const file = new File(
     [JSON.stringify(w)],
-    base + (initial ? "" : "_V" + String(w.content_version).padStart(2, "0")) + ".travelbook",
+    "TravelBook_" +
+      base +
+      (initial ? "_viaje" : "_cambios") +
+      "_V" +
+      String(w.content_version).padStart(2, "0") +
+      ".json",
     {
-      type: "application/octet-stream",
+      type: "application/json",
     },
   );
   const previous = t.history.at(-Math.max(t.pending, 1));
   const status = muted("");
   const summary = !initial && previous ? travelerChanges(previous, t.master) : null;
-  const messageText = whatsapp(t.master, code, summary?.textContent);
+  const messageText = whatsapp(t.master, code, summary?.textContent, file.name);
   const textBox = h("textarea", {
     readOnly: true,
     rows: 6,
@@ -418,7 +441,9 @@ export async function prepareUpdate(initial = false) {
       status.textContent = "Comprueba el archivo de texto en Descargas.";
     }),
     status,
-    muted("Si no puedes compartir directamente, descarga el archivo y adjúntalo en WhatsApp."),
+    muted(
+      "Si no puedes compartir directamente, descarga el archivo y adjúntalo en WhatsApp como Documento.",
+    ),
   );
   box.classList.add("admin-group");
   async function ready() {
@@ -432,14 +457,11 @@ export async function prepareUpdate(initial = false) {
   }
   function saveFile() {
     document.querySelector("dialog").close();
-    download(file.name, file, "application/octet-stream", ready, true);
+    download(file.name, file, "application/json", ready, true);
     document.querySelector("main").prepend(box);
     box.querySelector(".delivery")?.remove();
   }
-  let share = false;
-  try {
-    share = !!navigator.canShare?.({ files: [file] });
-  } catch {}
+  const share = canShareFile(file);
   box.append(
     h(
       "div",
@@ -458,7 +480,7 @@ export async function prepareUpdate(initial = false) {
         },
         "primary",
       ),
-      share && btn("Descargar .travelbook", saveFile),
+      share && btn("Descargar archivo de viaje", saveFile),
     ),
   );
   await ask(
@@ -554,7 +576,7 @@ export async function restoreData(buf) {
   check(typeof t.trust === "string" && (!t.trust || /^[a-f0-9]{64}$/.test(t.trust)));
   if (b.version >= 3)
     check(
-      Object.keys(e.personal).every((k) => Object.hasOwn(emptyPersonal(), k)),
+      Object.keys(e.personal).every((k) => Object.prototype.hasOwnProperty.call(emptyPersonal(), k)),
       "Datos personales incompatibles.",
     );
   t.personal = { ...emptyPersonal(), ...e.personal };
@@ -619,8 +641,7 @@ export async function restoreData(buf) {
   return t;
 }
 export async function restore(file) {
-  check(file?.size <= 151 * MB, "Copia ausente o demasiado grande.");
-  const t = await restoreData(await file.arrayBuffer());
+  const t = await restoreData(await readBackup(file));
   await settled();
   const installed = S.library.get(t.master.id);
   if (installed) {
