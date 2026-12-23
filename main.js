@@ -30,6 +30,8 @@ import { dates, template, schema, guidance } from "./model.js";
 import { home, itinerary, directory } from "./guide.js";
 import { drafts, createTrip, historyView } from "./editor.js";
 import { prepareUpdate, receive, backup, restore, exportMaster } from "./transfer.js";
+import { travelTypes, problem } from "./incoming.js";
+const revision = "TravelBook V1.0.5.1 · 7a3ca66d1742";
 const tabs = [
   ["Inicio", "home", home],
   ["Días", "calendar", itinerary],
@@ -81,14 +83,17 @@ window.ononline = window.onoffline = () => {
 };
 function pick(zip = false, own = false) {
   const el = $("#receive");
-  el.accept = zip ? ".zip,application/zip" : "";
+  // En iOS, Archivos puede deshabilitar documentos sin tipo registrado al filtrar.
+  if (zip) el.accept = ".zip,application/zip";
+  else if (/Android/i.test(navigator.userAgent)) el.accept = travelTypes;
+  else el.removeAttribute("accept");
   el.value = "";
   el.onchange = run(() => el.files.length && (zip ? restore(el.files[0]) : receive(el.files[0], own)));
   el.click();
 }
 const instructions = /iPhone|iPad/.test(navigator.userAgent)
   ? "En WhatsApp pulsa Compartir y Guardar en Archivos. Abre TravelBook desde su icono y selecciona el viaje."
-  : "Guarda el archivo de WhatsApp en Descargas o Archivos y selecciónalo aquí.";
+  : "Descarga el adjunto sin abrirlo. Pulsa Recibir mi viaje y búscalo en Descargas o Documentos. Si aparece Compartir → TravelBook, también puedes usarlo.";
 function empty() {
   return [
     h(
@@ -112,7 +117,8 @@ function empty() {
         btn("Crear viaje", () => page(createTrip)),
         btn("Importar maestro", () => pick(false, true)),
       ),
-    btn("Recuperar mis datos", () => pick(true)),
+    btn("Restaurar copia privada (.zip)", () => pick(true)),
+    tiny(revision),
     resetButton(),
   ];
 }
@@ -279,7 +285,7 @@ function settings() {
         }
       }),
       line("down", "Guardar mis datos", () => backup(S.t)),
-      line("up", "Recuperar mis datos", () => pick(true)),
+      line("up", "Restaurar copia privada (.zip)", () => pick(true)),
       line("refresh", "Actualizar TravelBook", update),
     ),
     S.admin &&
@@ -330,7 +336,7 @@ function settings() {
         refresh();
       }),
     resetButton(),
-    row(tiny("TravelBook V1.0.5 · 64d2ff259ea5"), h("small", { id: "offline" }, connection())),
+    row(tiny(revision), h("small", { id: "offline" }, connection())),
   ];
 }
 function activate(id) {
@@ -482,16 +488,25 @@ async function start() {
   else root(setup);
   window.launchQueue?.setConsumer?.(
     run(async (params) => {
-      for (const handle of params.files || []) await openFile(await handle.getFile());
+      for (const handle of params.files || []) {
+        let file;
+        try {
+          file = await handle.getFile();
+        } catch {
+          problem("access");
+        }
+        await openFile(file);
+      }
     }),
   );
   if (!navigator.serviceWorker) return;
   navigator.serviceWorker.onmessage = run((e) =>
-    e.data?.file ? openFile(e.data.file) : tell("Guarda el archivo y pulsa Recibir mi viaje."),
+    e.data?.file ? openFile(e.data.file) : problem(e.data?.error === "large" ? "large" : "share"),
   );
   if (location.search === "?receive") {
     history.replaceState(null, "", "./");
-    navigator.serviceWorker.controller?.postMessage("receive");
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("receive");
+    else tell("Guarda el adjunto y selecciónalo desde TravelBook.");
   }
   try {
     registration = await navigator.serviceWorker.getRegistration("./");
